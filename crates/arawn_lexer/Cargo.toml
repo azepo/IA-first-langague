@@ -1,0 +1,11 @@
+[package]
+name = "arawn_lexer"
+description = "Lexer d'Arawn : texte source → jetons sans perte"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+arawn_diag = { path = "../arawn_diag" }
+
+[lints]
+workspace = true

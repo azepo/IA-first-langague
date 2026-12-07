@@ -1,0 +1,8 @@
+[package]
+name = "arawn_diag"
+description = "Modèle de diagnostics d'Arawn (JSON pour les agents, texte pour l'humain)"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true

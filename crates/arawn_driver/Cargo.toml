@@ -1,0 +1,16 @@
+[package]
+name = "arawn_driver"
+description = "Interface en ligne de commande d'Arawn"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "arawn"
+path = "src/main.rs"
+
+[dependencies]
+arawn_diag = { path = "../arawn_diag" }
+arawn_lexer = { path = "../arawn_lexer" }
+
+[lints]
+workspace = true

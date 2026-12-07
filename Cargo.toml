@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/arawn_diag",
+    "crates/arawn_lexer",
+    "crates/arawn_driver",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

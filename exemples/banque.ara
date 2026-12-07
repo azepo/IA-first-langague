@@ -1,0 +1,118 @@
+module bank.account
+intent "Comptes bancaires dont le solde n'est jamais négatif."
+exports [Account, TransferError, transfer, open]
+effects allowed []
+
+type Account = record
+  intent "Un compte identifié, avec un solde en centimes."
+  id: U64
+  balance: I64
+  invariant balance >= 0
+end type Account
+
+type TransferError = choice
+  intent "Raisons pour lesquelles un virement est refusé."
+  Insufficient(missing: I64)
+  SameAccount
+end type TransferError
+
+fn open
+  intent "Ouvre un compte vide."
+  param id: U64
+  returns Account
+  effects []
+  ensures result.balance == 0
+do
+  return Account(id: id, balance: 0)
+end fn open
+
+fn transfer
+  intent "Débite from et crédite to du montant amount, ou explique le refus."
+  param from: edit Account
+  param to: edit Account
+  param amount: I64
+  returns Result[Unit, TransferError]
+  effects []
+  requires amount > 0
+  ensures result.is_ok() implies old(from.balance) + old(to.balance) == from.balance + to.balance
+do
+  if from.id == to.id then
+    return err(TransferError.SameAccount)
+  end if
+  if from.balance < amount then
+    return err(TransferError.Insufficient(missing: amount - from.balance))
+  end if
+  set from.balance = from.balance - amount
+  set to.balance = to.balance + amount
+  return ok(unit)
+end fn transfer
+
+fn describe_error
+  intent "Message lisible pour une erreur de virement."
+  param error: view TransferError
+  returns Text
+  effects []
+do
+  let message = match error
+    case TransferError.Insufficient(missing: m) then
+      yield "solde insuffisant, il manque " + m.to_text()
+    case TransferError.SameAccount then
+      yield "virement vers le même compte"
+  end match
+  return message
+end fn describe_error
+
+scenario "VIR-001"
+  step "Soit un compte A avec un solde de 100"
+    var a = Account(id: 1, balance: 100)
+  step "Et un compte B avec un solde de 0"
+    var b = open(id: 2)
+  step "Quand je vire 40 de A vers B"
+    let outcome = transfer(from: edit a, to: edit b, amount: 40)
+  step "Alors le virement est accepté"
+    assert outcome.is_ok()
+  step "Et le solde de A est 60"
+    assert a.balance == 60
+  step "Et le solde de B est 40"
+    assert b.balance == 40
+end scenario "VIR-001"
+
+scenario "VIR-002"
+  step "Soit un compte A avec un solde de 10"
+    var a = Account(id: 1, balance: 10)
+  step "Et un compte B avec un solde de 0"
+    var b = open(id: 2)
+  step "Quand je vire 40 de A vers B"
+    let outcome = transfer(from: edit a, to: edit b, amount: 40)
+  step "Alors le virement est refusé car il manque 30"
+    assert outcome == err(TransferError.Insufficient(missing: 30))
+  step "Et le solde de A est 10"
+    assert a.balance == 10
+end scenario "VIR-002"
+
+scenario "VIR-003"
+  step "Soit un compte A avec un solde de 100"
+    var a = Account(id: 1, balance: 100)
+  step "Quand je vire 10 de A vers A"
+    -- Deux `edit a` simultanés sont interdits : on vire vers une copie portant le même id.
+    var same = a.clone()
+    let outcome = transfer(from: edit a, to: edit same, amount: 10)
+  step "Alors le virement est refusé car le compte est le même"
+    assert outcome == err(TransferError.SameAccount)
+end scenario "VIR-003"
+
+example transfer_moves_money
+  var a = Account(id: 1, balance: 100)
+  var b = open(id: 2)
+  assert transfer(from: edit a, to: edit b, amount: 40).is_ok()
+  assert a.balance == 60
+  assert b.balance == 40
+end example transfer_moves_money
+
+example transfer_refuses_overdraft
+  var a = Account(id: 1, balance: 10)
+  var b = open(id: 2)
+  let outcome = transfer(from: edit a, to: edit b, amount: 40)
+  assert outcome == err(TransferError.Insufficient(missing: 30))
+  assert a.balance == 10
+end example transfer_refuses_overdraft

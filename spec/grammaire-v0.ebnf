@@ -1,0 +1,197 @@
+(* ============================================================
+   Arawn — grammaire v0 (EBNF ISO)
+   NL = retour à la ligne (fin d'instruction).
+   Le lexer émet tous les NL ; le parser ignore ceux qui sont entre ( ) [ ] { }.
+   Le lexer émet un seul genre UpperIdent pour NOM_TYPE et NOM_CONST : le
+   parser les distingue selon le contexte (décision D19).
+   Mots-clés contextuels (identifiants pour le lexer) : allowed, rust, from,
+   copy, result, old (décision D20).
+   Les règles sémantiques (casse, noms de fin, arguments nommés,
+   ordre de l'en-tête…) sont rappelées en commentaire avec « SEM ».
+   ============================================================ *)
+
+(* ---------- Lexique ---------- *)
+IDENT        = minuscule , { minuscule | chiffre | "_" } ;          (* snake_case *)
+NOM_TYPE     = majuscule , { lettre | chiffre } ;                   (* PascalCase *)
+NOM_CONST    = majuscule , { majuscule | chiffre | "_" } ;          (* UPPER_SNAKE *)
+ENTIER       = chiffre , { chiffre | "_" } | "0x" , hex , { hex | "_" } ;
+FLOTTANT     = chiffre , { chiffre } , "." , chiffre , { chiffre } ;
+TEXTE        = '"' , { car_texte | echappement } , '"' ;
+BOOLEEN      = "true" | "false" ;
+COMMENTAIRE  = "--" , { tout_sauf_NL } ;                            (* ignoré *)
+
+(* ---------- Fichier ---------- *)
+fichier      = entete , { NL } , { declaration , { NL } } ;
+
+entete       = "module" , chemin , NL ,
+               "intent" , TEXTE , NL ,
+               [ "exports" , liste_noms , NL ] ,
+               { "import" , chemin , "." , "{" , noms , "}" , NL } ,
+               (* SEM : les noms importés sont toujours listés, pas d'import global *)
+               [ "effects" , "allowed" , liste_effets , NL ] ;
+
+chemin       = IDENT , { "." , IDENT } ;
+nom          = IDENT | NOM_TYPE | NOM_CONST ;
+noms         = nom , { "," , nom } ;
+liste_noms   = "[" , [ noms ] , "]" ;
+
+declaration  = decl_const | decl_type | decl_fn | decl_interface
+             | decl_implement | decl_extern
+             | decl_scenario | decl_example | decl_test | decl_property ;
+
+(* ---------- Constantes ---------- *)
+decl_const   = "const" , NOM_CONST , ":" , type , "=" , expr , NL ;
+
+(* ---------- Types ---------- *)
+decl_type    = "type" , NOM_TYPE , [ generiques ] , "=" , ( record | choice ) ;
+               (* SEM : le NOM_TYPE après « end type » doit être identique *)
+
+record       = [ "copy" ] , "record" , NL ,
+               "intent" , TEXTE , NL ,
+               { champ | invariant } ,
+               "end" , "type" , NOM_TYPE , NL ;
+champ        = IDENT , ":" , type , NL ;
+invariant    = "invariant" , expr , NL ;
+
+choice       = "choice" , NL ,
+               "intent" , TEXTE , NL ,
+               { variante } ,
+               "end" , "type" , NOM_TYPE , NL ;
+variante     = NOM_TYPE , [ "(" , champ_ligne , { "," , champ_ligne } , ")" ] , NL ;
+champ_ligne  = IDENT , ":" , type ;
+
+type         = NOM_TYPE , [ "[" , type , { "," , type } , "]" ]
+             | "Self" ;
+
+generiques   = "[" , generique , { "," , generique } , "]" ;
+generique    = NOM_TYPE , [ ":" , borne , { "&" , borne } ] ;
+borne        = NOM_TYPE , [ "[" , type , { "," , type } , "]" ] ;
+
+(* ---------- Fonctions ---------- *)
+decl_fn      = signature_fn , "do" , NL , bloc , "end" , "fn" , IDENT , NL ;
+               (* SEM : l'IDENT de fin est le nom de la fonction *)
+
+signature_fn = "fn" , IDENT , [ generiques ] , NL ,
+               [ "intent" , TEXTE , NL ] ,
+               { param } ,
+               "returns" , type_retour , NL ,
+               "effects" , liste_effets , NL ,
+               { "requires" , expr , NL } ,
+               { "ensures" , expr , NL } ;
+               (* SEM : ordre fixe ; intent obligatoire, sauf dans un implement
+                  où il est hérité de l'interface *)
+
+param        = "param" , ( IDENT , ":" , [ mode ] , type
+                         | "self" , ":" , mode_self ) , NL ;
+mode         = "own" | "view" | "edit" ;
+mode_self    = "own" | "view" | "edit" ;
+               (* SEM : sans mode → le type doit être copiable *)
+
+type_retour  = [ "view" | "edit" ] , type , [ "from" , ( IDENT | "self" ) ] ;
+               (* SEM : view/edit en retour exigent « from » *)
+
+liste_effets = "[" , [ effet , { "," , effet } ] , "]" ;
+effet        = IDENT , { "." , IDENT } ;      (* panic, fs.read, net, … *)
+
+(* ---------- Interfaces ---------- *)
+decl_interface = "interface" , NOM_TYPE , [ generiques ] , NL ,
+                 "intent" , TEXTE , NL ,
+                 { signature_fn , "end" , "fn" , IDENT , NL } ,
+                 "end" , "interface" , NOM_TYPE , NL ;
+
+decl_implement = "implement" , borne , "for" , type , NL ,
+                 { decl_fn } ,
+                 "end" , "implement" , NOM_TYPE , NL ;
+
+(* ---------- Extern ---------- *)
+decl_extern  = "extern" , "rust" , TEXTE , NL ,          (* chemin de crate Rust *)
+               { signature_fn , "end" , "fn" , IDENT , NL } ,
+               "end" , "extern" , NL ;
+
+(* ---------- Scénarios Gherkin (docs/10) ---------- *)
+decl_scenario = "scenario" , TEXTE , NL ,                  (* TEXTE = identifiant @id du Gherkin *)
+                { "step" , TEXTE , NL , bloc } ,           (* TEXTE = texte exact de l'étape *)
+                "end" , "scenario" , TEXTE , NL ;
+               (* SEM : étapes identiques au Gherkin, dans le même ordre (A0302) ;
+                  chaque étape « Alors » contient au moins un assert (A0303) *)
+
+(* ---------- Spécification exécutable ---------- *)
+decl_example  = "example" , IDENT , NL , bloc , "end" , "example" , IDENT , NL ;
+decl_test     = "test" , IDENT , NL , bloc , "end" , "test" , IDENT , NL ;
+decl_property = "property" , IDENT , NL ,
+                "for_all" , liaison_typee , { "," , liaison_typee } , [ "where" , expr ] , NL ,
+                bloc ,
+                "end" , "property" , IDENT , NL ;
+liaison_typee = IDENT , ":" , type ;
+
+(* ---------- Instructions ---------- *)
+bloc         = { instruction } ;
+
+instruction  = ( i_let | i_var | i_set | i_if | i_match | i_for | i_while | i_loop
+               | i_scope | i_return | i_yield | "break" | "continue"
+               | i_assert | expr ) , NL ;
+
+i_let        = "let" , IDENT , [ ":" , type ] , "=" , expr ;
+i_var        = "var" , IDENT , [ ":" , type ] , "=" , expr ;
+i_set        = "set" , lieu , "=" , expr ;
+lieu         = ( IDENT | "self" ) , { "." , IDENT | "[" , expr , "]" } ;
+
+i_if         = "if" , expr , "then" , NL , bloc ,
+               { "elif" , expr , "then" , NL , bloc } ,
+               [ "else" , NL , bloc ] ,
+               "end" , "if" ;
+
+i_match      = "match" , expr , NL ,
+               { "case" , motif , [ "where" , expr ] , "then" , NL , bloc } ,
+               "end" , "match" ;
+
+i_for        = "for" , IDENT , "in" , [ mode ] , expr , "do" , NL , bloc , "end" , "for" ;
+i_while      = "while" , expr , "do" , NL , bloc , "end" , "while" ;
+i_loop       = "loop" , NL , bloc , "end" , "loop" ;
+i_scope      = "scope" , NL , bloc , "end" , "scope" ;        (* « spawn » est une expression *)
+i_return     = "return" , [ expr ] ;
+i_yield      = "yield" , expr ;
+i_assert     = "assert" , expr ;
+
+(* ---------- Motifs ---------- *)
+motif        = litteral
+             | IDENT                                           (* liaison *)
+             | "_"                                             (* SEM : interdit sur les choice du paquet *)
+             | ( "ok" | "err" | "some" ) , "(" , motif , ")"
+             | "none"
+             | chemin_variante , [ "(" , motif_champ , { "," , motif_champ } , ")" ] ;
+chemin_variante = NOM_TYPE , "." , NOM_TYPE ;
+motif_champ  = IDENT , ":" , motif ;
+
+(* ---------- Expressions (priorité croissante) ---------- *)
+expr         = e_implies ;
+e_implies    = e_or , [ "implies" , e_or ] ;                   (* SEM : contrats uniquement *)
+e_or         = e_and , { "or" , e_and } ;
+e_and        = e_not , { "and" , e_not } ;
+               (* SEM : and et or mélangés sans parenthèses → erreur *)
+e_not        = "not" , e_not | e_cmp ;
+e_cmp        = e_add , [ op_cmp , e_add ] ;                    (* non associatif *)
+op_cmp       = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+e_add        = e_mul , { ( "+" | "-" ) , e_mul } ;
+e_mul        = e_unaire , { ( "*" | "/" | "%" ) , e_unaire } ;
+e_unaire     = "-" , e_unaire
+             | "try" , e_unaire
+             | ( "move" | "view" | "edit" ) , e_postfixe
+             | e_postfixe ;
+e_postfixe   = e_primaire , { "." , IDENT , [ args ] | "[" , expr , "]" | args } ;
+args         = "(" , [ arg , { "," , arg } ] , ")" ;
+arg          = [ IDENT , ":" ] , expr ;
+               (* SEM : nommés obligatoires si la fonction a plus d'un paramètre *)
+
+e_primaire   = litteral
+             | IDENT | NOM_CONST | "self" | "result" | "unit"
+             | NOM_TYPE , [ args ]                             (* construction de record *)
+             | chemin_variante , [ args ]                      (* construction de variante *)
+             | "old" , "(" , expr , ")"                        (* SEM : ensures uniquement *)
+             | "todo" , "(" , [ TEXTE ] , ")"
+             | "spawn" , NL , bloc , "end" , "spawn"
+             | "[" , [ expr , { "," , expr } ] , "]"           (* littéral de liste *)
+             | "(" , expr , ")"
+             | i_if | i_match ;                                (* SEM : branches en yield *)
+
+litteral     = ENTIER | FLOTTANT | TEXTE | BOOLEEN ;
